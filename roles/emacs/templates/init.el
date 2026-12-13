@@ -198,7 +198,12 @@
 
        :config
        ;;literate
-       (default +bindings +smartparens))
+       (default +bindings +smartparens)
+
+       ;; Optional module from a private repo; enabled only when it's present.
+       :private
+       (:if (file-directory-p (expand-file-name "modules/private/work" doom-user-dir))
+           work))
 
 ;; If you're a dark-mode user who suffers from the "flash of white Emacs" when
 ;; you first open Emacs, uncomment this (and adjust the color as you like).
