@@ -32,15 +32,8 @@
 ;; There are two ways to load a theme. Both assume the theme is installed and
 ;; available. You can either set `doom-theme' or manually load a theme with the
 ;; `load-theme' function. This is the default:
-;;
-;; daylight-theme loads leuven from sunrise and leuven-dark from sunset instead.
+;; auto-dark loads the theme and follows OS light/dark changes over D-Bus.
 (setq doom-theme nil)
-(use-package! daylight-theme
-  :demand t
-  :config
-  (setq daylight-theme-light 'leuven
-        daylight-theme-dark 'leuven-dark)
-  (daylight-theme-mode 1))
 ;; Specify both a dark and light theme, like so and Doom will choose which one
 ;; to load based on your system light/dark setting:
 ;;
@@ -89,27 +82,8 @@
 ;; You can also try 'gd' (or 'C-c c d') to jump to their definition and see how
 ;; they are implemented.
 
-;; Fish isn't POSIX; Emacs subprocesses need a POSIX shell, terminals can keep fish.
+;; Fish isn't POSIX; Emacs subprocesses need a POSIX shell.
 (setq shell-file-name (executable-find "bash"))
-(setq-default vterm-shell "/usr/bin/fish")
-(setq-default explicit-shell-file-name "/usr/bin/fish")
-
-;; shell-mode only knows bash/ksh/zsh history files, so M-r, M-p and C-c C-l see
-;; nothing from fish. Ask fish itself: its history file is not one-command-per-line.
-(defun my/shell-load-fish-history-h ()
-  (when (equal shell--start-prog "fish")
-    (let ((cmds (with-temp-buffer
-                  (call-process "fish" nil t nil "-c"
-                                (format "builtin history search --null --max %d"
-                                        comint-input-ring-size))
-                  (split-string (buffer-string) "\0" t))))
-      (setq comint-input-ring (make-ring comint-input-ring-size)
-            comint-input-ring-index nil
-            ;; Keep comint from ever writing its own format over fish_history.
-            comint-input-ring-file-name nil)
-      (dolist (cmd cmds)                ; fish lists newest first
-        (ring-insert-at-beginning comint-input-ring cmd)))))
-(add-hook 'shell-mode-hook #'my/shell-load-fish-history-h)
 
 ;; Markdown preview (SPC m p toggles grip-mode). Pin go-grip: it renders
 ;; locally, while the `grip' fallback uploads the file to the GitHub API.
@@ -118,113 +92,71 @@
 (after! grip-mode
   (setq grip-command 'go-grip))
 
+;; The packages below come from https://github.com/at-ishikawa/emacs-packages
+;; (see packages.el). Doom's `use-package!' doesn't defer by default, so
+;; `:demand t' only makes the startup loading explicit.
+
+;; Doom workspaces in the tab bar, and restore the last session once at startup.
+(use-package! workspace-tabs
+  :demand t
+  :config
+  (workspace-tabs-mode +1)
+  (workspace-tabs-enable-session-restore))
+
+;; Claude sessions and plain shells are both eat buffers; group them separately
+;; in a per-window tab-line, C-x <left>/<right> cycling, and C-x B narrowing.
+(use-package! eat-tab-groups
+  :demand t
+  :config
+  (setq eat-tab-groups-buffer-list-function #'workspace-tabs-buffer-list)
+  (eat-tab-groups-mode +1)
+  ;; Doom hides non-file buffers from SPC , and keeps them out of workspaces.
+  (add-hook 'eat-mode-hook #'workspace-tabs-adopt-buffer))
+
+(setq tab-line-switch-cycling t)
+(after! eat
+  (define-key eat-mode-map (kbd "C-x <right>") #'tab-line-switch-to-next-tab)
+  (define-key eat-mode-map (kbd "C-x <left>")  #'tab-line-switch-to-prev-tab))
+
 ;; C-M-c replaces the default `exit-recursive-edit' binding; use C-] (abort-recursive-edit) instead.
 (use-package! claude-code
   :bind-keymap ("C-M-c" . claude-code-command-map)
   :config
   (claude-code-mode)
-  ;; Doom hides non-file buffers from SPC , and keeps them out of workspaces.
-  (add-hook 'claude-code-start-hook
-            (defun my/claude-code-show-in-workspace-h ()
-              (doom-set-buffer-real (current-buffer) t)
-              (when (bound-and-true-p persp-mode)
-                (persp-add-buffer (current-buffer) (get-current-persp) nil nil))))
-  (add-hook 'claude-code-start-hook
-            (defun my/claude-code-mark-session-h ()
-              (setq my/claude-session-p t)))
-  ;; Frames opened by an emacsclient spawned from a Claude session carry its
-  ;; CLAUDE_CODE_CHILD_SESSION marker, which turns off transcript saving.
-  ;; A bare "VAR" entry unsets it; FORCE_SESSION_PERSISTENCE covers any other source.
+  (require 'claude-code-extras)
+  (add-hook 'claude-code-start-hook #'workspace-tabs-adopt-buffer)
+  (add-hook 'claude-code-start-hook #'eat-tab-groups-mark-claude-session)
   (add-hook 'claude-code-process-environment-functions
-            (defun my/claude-code-keep-transcripts-env (_buffer-name _dir)
-              '("CLAUDE_CODE_CHILD_SESSION"
-                "CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1"))))
+            #'claude-code-extras-keep-transcripts-env))
 
-;; Claude sessions and plain shells are both eat buffers; group them separately
-;; in a per-window tab-line, C-x <left>/<right> cycling, and C-x B narrowing.
-(defvar-local my/claude-session-p nil
-  "Set by `claude-code-start-hook'; keeps the group after the process exits.")
-
-(defun my/claude-buffer-p (buf)
-  "Non-nil if BUF is an eat terminal running claude (survives renaming)."
-  (or (buffer-local-value 'my/claude-session-p buf)
-      (when-let* ((proc (get-buffer-process buf)))
-        (equal (car (last (process-command proc))) "claude"))))
-
-(defun my/eat-group (claude)
-  "Eat buffers that are (CLAUDE non-nil) or aren't Claude sessions, sorted by name."
-  (sort (seq-filter (lambda (b)
-                      (and (eq (buffer-local-value 'major-mode b) 'eat-mode)
-                           (eq (and (my/claude-buffer-p b) t) claude)))
-                    (buffer-list))
-        (lambda (a b) (string< (buffer-name a) (buffer-name b)))))
-
-(defun my/claude-buffers () (my/eat-group t))
-(defun my/shell-buffers () (my/eat-group nil))
-
-(defun my/eat-group-tabs ()
-  (if (my/claude-buffer-p (current-buffer))
-      (my/claude-buffers)
-    (my/shell-buffers)))
-
-(setq tab-line-switch-cycling t)
-(add-hook 'eat-mode-hook
-          (defun my/eat-group-tabs-h ()
-            ;; Grouping is decided at redisplay: the process may not exist yet when this runs.
-            (setq-local tab-line-tabs-function #'my/eat-group-tabs)
-            (tab-line-mode 1)))
-
-(after! eat
-  (define-key eat-mode-map (kbd "C-x <right>") #'tab-line-switch-to-next-tab)
-  (define-key eat-mode-map (kbd "C-x <left>")  #'tab-line-switch-to-prev-tab))
-
-(after! consult
-  (dolist (src `(("Claude" ?c ,#'my/claude-buffers)
-                 ("Shell"  ?t ,#'my/shell-buffers)))
-    (add-to-list 'consult-buffer-sources
-                 (list :name (nth 0 src) :narrow (nth 1 src) :hidden t
-                       :category 'buffer :state #'consult--buffer-state
-                       :items (let ((f (nth 2 src)))
-                                (lambda () (mapcar #'buffer-name (funcall f)))))
-                 'append)))
-
-;; Doom binds no multiple-cursors keys outside evil; these follow VS Code on Linux.
-;; C-> stands in for VS Code's C-d, which Emacs keeps as delete-char. M-click replaces the secondary selection.
-(defun my/mc-select-word-or-mark-next ()
-  "Like VS Code's C-d (bound to C->): select the word first, then add the next match."
-  (interactive)
-  (if (region-active-p)
-      (mc/mark-next-like-this 1)
-    (mc--select-thing-at-point 'word)))
-
-(defun my/mc-mark-all ()
-  "Like VS Code's C-S-l: cursors on every match of the selection or word."
-  (interactive)
-  (unless (region-active-p)
-    (mc--select-thing-at-point 'word))
-  (mc/mark-all-like-this))
-
-(after! multiple-cursors-core
-  ;; Run these once; run for every cursor, each cursor adds its own cursor.
-  (dolist (cmd '(my/mc-select-word-or-mark-next my/mc-mark-all
-                 mc/mark-next-lines mc/mark-previous-lines))
-    (add-to-list 'mc--default-cmds-to-run-once cmd))
-  (define-key mc/keymap (kbd "<escape>") #'mc/keyboard-quit))
-
-(global-unset-key (kbd "M-<down-mouse-1>"))
-(map! "C->"        #'my/mc-select-word-or-mark-next
-      "C-S-l"      #'my/mc-mark-all
-      "M-S-<up>"   #'mc/mark-previous-lines
-      "M-S-<down>" #'mc/mark-next-lines
-      "C-S-<up>"   #'mc/mark-previous-lines
-      "C-S-<down>" #'mc/mark-next-lines
-      "M-I"        #'mc/edit-ends-of-lines
-      "M-<mouse-1>" #'mc/add-cursor-on-click)
+;; VS Code-style multiple-cursors keys (Doom binds none outside evil).
+;; Needs the `multiple-cursors' module in init.el.
+(use-package! mc-vscode
+  :demand t
+  :config
+  (mc-vscode-mode +1))
 
 ;; recentf.el has no autoload for it, and Doom loads recentf lazily.
 (autoload 'recentf-open-files "recentf" nil t)
 (map! "C-c C-r" #'recentf-open-files)
 
 ;; After C-x o, keep pressing o (O goes back); same for other repeatable keys.
+;; `other-frame-repeat' does the same for C-x 5 o.
 (repeat-mode +1)
+(use-package! other-frame-repeat :demand t)
 
+;; Switch theme live when the OS light/dark setting changes (DARK) (LIGHT).
+(use-package! auto-dark
+  :defer t
+  :init
+  (setq! auto-dark-themes '((doom-one) (leuven)))
+  ;; auto-dark asks before loading a theme not yet marked safe; Doom only loads
+  ;; themes from its own config, so trust them all.
+  (setq! custom-safe-themes t)
+  (defun my/auto-dark-init-h ()
+    (auto-dark-mode +1)
+    (remove-hook 'server-after-make-frame-hook #'my/auto-dark-init-h)
+    (remove-hook 'after-init-hook #'my/auto-dark-init-h))
+  ;; A daemon has no D-Bus session until its first frame.
+  (add-hook (if (daemonp) 'server-after-make-frame-hook 'after-init-hook)
+            #'my/auto-dark-init-h -95))
