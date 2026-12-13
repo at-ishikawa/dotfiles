@@ -32,15 +32,8 @@
 ;; There are two ways to load a theme. Both assume the theme is installed and
 ;; available. You can either set `doom-theme' or manually load a theme with the
 ;; `load-theme' function. This is the default:
-;;
-;; daylight-theme loads leuven from sunrise and leuven-dark from sunset instead.
+;; auto-dark loads the theme and follows OS light/dark changes over D-Bus.
 (setq doom-theme nil)
-(use-package! daylight-theme
-  :demand t
-  :config
-  (setq daylight-theme-light 'leuven
-        daylight-theme-dark 'leuven-dark)
-  (daylight-theme-mode 1))
 ;; Specify both a dark and light theme, like so and Doom will choose which one
 ;; to load based on your system light/dark setting:
 ;;
@@ -151,3 +144,19 @@
 ;; `other-frame-repeat' does the same for C-x 5 o.
 (repeat-mode +1)
 (use-package! other-frame-repeat :demand t)
+
+;; Switch theme live when the OS light/dark setting changes (DARK) (LIGHT).
+(use-package! auto-dark
+  :defer t
+  :init
+  (setq! auto-dark-themes '((doom-one) (leuven)))
+  ;; auto-dark asks before loading a theme not yet marked safe; Doom only loads
+  ;; themes from its own config, so trust them all.
+  (setq! custom-safe-themes t)
+  (defun my/auto-dark-init-h ()
+    (auto-dark-mode +1)
+    (remove-hook 'server-after-make-frame-hook #'my/auto-dark-init-h)
+    (remove-hook 'after-init-hook #'my/auto-dark-init-h))
+  ;; A daemon has no D-Bus session until its first frame.
+  (add-hook (if (daemonp) 'server-after-make-frame-hook 'after-init-hook)
+            #'my/auto-dark-init-h -95))

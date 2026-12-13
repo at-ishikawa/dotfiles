@@ -66,10 +66,6 @@
   :recipe (:host github :repo "stevemolitor/claude-code.el"
            :files ("*.el" (:exclude "images/*"))))
 
-;; Light theme by day and dark theme by night; the source is in lisp/.
-(package! daylight-theme
-  :recipe (:local-repo "lisp/daylight-theme"))
-
 ;; Major mode for .proto files; it registers itself for *.proto.
 (package! protobuf-mode)
 
@@ -84,3 +80,6 @@
   :recipe (:host github :repo "at-ishikawa/emacs-packages" :files ("mc-vscode.el")))
 (package! other-frame-repeat
   :recipe (:host github :repo "at-ishikawa/emacs-packages" :files ("other-frame-repeat.el")))
+
+;; Follows the OS light/dark setting; configured in config.el.
+(package! auto-dark)

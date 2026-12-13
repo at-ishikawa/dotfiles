@@ -107,18 +107,6 @@
         - packages.el
       register: doom_config
 
-    # Local packages in packages.el, copied as is because they are not
-    # templates.
-    - ansible.builtin.file:
-        path: "{{ doom_directory }}/lisp/daylight-theme"
-        state: directory
-        mode: "0700"
-    - ansible.builtin.copy:
-        src: daylight-theme/daylight-theme.el
-        dest: "{{ doom_directory }}/lisp/daylight-theme/daylight-theme.el"
-        mode: "0600"
-      register: doom_local_packages
-
     - name: Install Doom Emacs dependencies
       become: true
       ansible.builtin.apt:
@@ -185,7 +173,6 @@
       when: >-
         not doom_clone.changed and (
         emacs_build is changed
-        or doom_local_packages is changed
         or doom_config.results
           | selectattr('changed')
           | map(attribute='item')
