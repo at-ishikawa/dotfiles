@@ -91,10 +91,12 @@
             chdir: "{{ emacs_source_directory }}"
           register: emacs_build
 
+    # `--tags emacs-config` deploys the Doom config without sudo.
     - ansible.builtin.file:
         path: "{{ doom_directory }}"
         state: directory
         mode: "0700"
+      tags: [emacs-config]
 
     # Changes to init.el or packages.el need `doom sync`, run at the end.
     - ansible.builtin.template:
@@ -106,6 +108,7 @@
         - config.el
         - packages.el
       register: doom_config
+      tags: [emacs-config]
 
     - name: Install Doom Emacs dependencies
       become: true
@@ -158,6 +161,7 @@
         # Doom is upgraded by `doom upgrade`, not by this playbook
         update: false
       register: doom_clone
+      tags: [emacs-config]
 
     # --no-config keeps the templated files in ~/.config/doom
     - name: Install Doom Emacs
@@ -166,13 +170,14 @@
         cmd: "{{ doom_emacs_directory }}/bin/doom install --force --no-config"
       environment:
         PATH: "{{ emacs_path }}"
+      tags: [emacs-config]
 
     # `doom install` above already syncs a new clone. --rebuild recompiles
     # the packages for a rebuilt Emacs.
     - name: Sync Doom Emacs
       when: >-
         not doom_clone.changed and (
-        emacs_build is changed
+        (emacs_build is defined and emacs_build is changed)
         or doom_config.results
           | selectattr('changed')
           | map(attribute='item')
@@ -181,6 +186,7 @@
       ansible.builtin.command:
         cmd: >-
           {{ doom_emacs_directory }}/bin/doom sync --force
-          {{ '--rebuild' if emacs_build is changed else '' }}
+          {{ '--rebuild' if emacs_build is defined and emacs_build is changed else '' }}
       environment:
         PATH: "{{ emacs_path }}"
+      tags: [emacs-config]
