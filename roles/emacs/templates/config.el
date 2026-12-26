@@ -82,8 +82,10 @@
 ;; You can also try 'gd' (or 'C-c c d') to jump to their definition and see how
 ;; they are implemented.
 
-;; Fish isn't POSIX; Emacs subprocesses need a POSIX shell.
+;; Fish isn't POSIX; Emacs subprocesses need a POSIX shell, terminals can keep fish.
 (setq shell-file-name (executable-find "bash"))
+(setq-default explicit-shell-file-name (executable-find "fish"))
+(setq eat-shell (executable-find "fish"))
 
 ;; Markdown preview (SPC m p toggles grip-mode). Pin go-grip: it renders
 ;; locally, while the `grip' fallback uploads the file to the GitHub API.
@@ -116,11 +118,29 @@
 (setq tab-line-switch-cycling t)
 (after! eat
   (define-key eat-mode-map (kbd "C-x <right>") #'tab-line-switch-to-next-tab)
-  (define-key eat-mode-map (kbd "C-x <left>")  #'tab-line-switch-to-prev-tab))
+  (define-key eat-mode-map (kbd "C-x <left>")  #'tab-line-switch-to-prev-tab)
+
+  ;; Claude Code hides the terminal cursor; show Emacs's cursor in eat-emacs-mode
+  ;; so point is visible, and give control back to the program in input modes.
+  (defun my/eat-show-cursor-a (&rest _)
+    (let ((hidden (eq eat--cursor-blink-type eat-invisible-cursor-type)))
+      (setq-local eat-invisible-cursor-type '(box nil nil))
+      (when hidden (eat--set-cursor nil :invisible))))
+  (defun my/eat-restore-cursor-a (&rest _)
+    (let ((hidden (eq eat--cursor-blink-type eat-invisible-cursor-type)))
+      (kill-local-variable 'eat-invisible-cursor-type)
+      (when hidden (eat--set-cursor nil :invisible))))
+  (advice-add 'eat-emacs-mode :after #'my/eat-show-cursor-a)
+  (advice-add 'eat-semi-char-mode :after #'my/eat-restore-cursor-a)
+  (advice-add 'eat-char-mode :after #'my/eat-restore-cursor-a))
 
 ;; C-M-c replaces the default `exit-recursive-edit' binding; use C-] (abort-recursive-edit) instead.
 (use-package! claude-code
   :bind-keymap ("C-M-c" . claude-code-command-map)
+  :init
+  ;; On by default, it hides height-only resizes from Claude, so Claude keeps
+  ;; drawing for the old height and the screen garbles.
+  (setq! claude-code-optimize-window-resize nil)
   :config
   (claude-code-mode)
   (require 'claude-code-extras)
